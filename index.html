@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1a73e8">
+<link rel="manifest" href="manifest.json">
+<title>Cal Bulk Delete</title>
+<style>
+  :root { --bg:#fff; --fg:#202124; --muted:#5f6368; --line:#dadce0; --accent:#1a73e8; --danger:#d93025; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#202124; --fg:#e8eaed; --muted:#9aa0a6; --line:#3c4043; --accent:#8ab4f8; --danger:#f28b82; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--fg); padding-bottom:90px; }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  h1 { font-size:18px; margin:0 0 8px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+  input[type=text], input[type=date] { flex:1; min-width:120px; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); }
+  button { padding:10px 14px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-size:15px; }
+  button.secondary { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  button.danger { background:var(--danger); }
+  button:disabled { opacity:.5; }
+  .ev { display:flex; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line); align-items:flex-start; }
+  .ev input { width:22px; height:22px; margin-top:2px; flex:none; }
+  .ev .t { font-weight:600; }
+  .ev .m { color:var(--muted); font-size:14px; }
+  .bar { position:fixed; bottom:0; left:0; right:0; padding:12px 16px; background:var(--bg); border-top:1px solid var(--line); display:flex; gap:8px; align-items:center; }
+  .bar span { flex:1; color:var(--muted); }
+  #status { padding:8px 16px; color:var(--muted); font-size:14px; }
+  label.opt { font-size:14px; color:var(--muted); display:flex; gap:6px; align-items:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cal Bulk Delete</h1>
+  <div class="row" id="setup">
+    <input type="text" id="clientId" placeholder="Google OAuth Web client ID">
+    <button id="signin">Sign in</button>
+  </div>
+  <div class="row filters" hidden>
+    <input type="date" id="from"><input type="date" id="to">
+    <input type="text" id="q" placeholder="Keyword">
+    <button class="secondary" id="load">Load</button>
+  </div>
+  <div class="row filters" hidden>
+    <label class="opt"><input type="checkbox" id="notify" checked> Notify attendees of cancellation</label>
+    <button class="secondary" id="all">Select all</button>
+    <button class="secondary" id="none">Clear</button>
+  </div>
+</header>
+<div id="status"></div>
+<main id="list"></main>
+<div class="bar" hidden id="bar">
+  <span id="count">0 selected</span>
+  <button class="danger" id="del" disabled>Delete selected</button>
+</div>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+const $ = id => document.getElementById(id);
+let token = null, events = [];
+const store = { get:k=>{try{return localStorage.getItem(k)}catch{return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}} };
+
+$('clientId').value = store.get('clientId') || '';
+const today = new Date(); $('from').value = today.toISOString().slice(0,10);
+$('to').value = $('from').value;   // default: today only
+
+$('signin').onclick = () => {
+  const cid = $('clientId').value.trim();
+  if (!cid) return setStatus('Enter your OAuth client ID first.');
+  store.set('clientId', cid);
+  google.accounts.oauth2.initTokenClient({
+    client_id: cid,
+    scope: 'https://www.googleapis.com/auth/calendar.events',
+    callback: r => {
+      if (r.error) return setStatus('Sign-in failed: ' + r.error);
+      token = r.access_token;
+      document.querySelectorAll('.filters').forEach(e => e.hidden = false);
+      $('bar').hidden = false;
+      load();
+    }
+  }).requestAccessToken();
+};
+
+function setStatus(s) { $('status').textContent = s; }
+const api = (url, opt={}) => fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + token } });
+
+async function load() {
+  setStatus('Loading…'); events = [];
+  const p = new URLSearchParams({
+    singleEvents: 'true', orderBy: 'startTime', maxResults: '250',
+    timeMin: new Date($('from').value + 'T00:00:00').toISOString(),
+    timeMax: new Date($('to').value + 'T23:59:59').toISOString()
+  });
+  if ($('q').value.trim()) p.set('q', $('q').value.trim());
+  let page;
+  do {
+    if (page) p.set('pageToken', page);
+    const r = await api(API + '?' + p);
+    if (!r.ok) return setStatus('Load failed: ' + r.status);
+    const j = await r.json(); events.push(...j.items); page = j.nextPageToken;
+  } while (page);
+  // only events I organize
+  events = events.filter(e => e.status !== 'cancelled' && (e.organizer?.self || e.creator?.self));
+  render(); setStatus(events.length + ' events you organize');
+}
+$('load').onclick = load;
+
+function render() {
+  $('list').innerHTML = '';
+  events.forEach(e => {
+    const s = e.start.dateTime || e.start.date;
+    const n = (e.attendees || []).filter(a => !a.self).length;
+    const d = document.createElement('label'); d.className = 'ev';
+    d.innerHTML = `<input type="checkbox" data-id="${e.id}"><div><div class="t"></div><div class="m"></div></div>`;
+    d.querySelector('.t').textContent = e.summary || '(no title)';
+    d.querySelector('.m').textContent = new Date(s).toLocaleString([], {dateStyle:'medium', timeStyle: e.start.dateTime ? 'short' : undefined}) + (e.recurringEventId ? ' · ↻ repeats (this day only)' : '') + (n ? ` · ${n} attendee${n>1?'s':''}` : '');
+    d.querySelector('input').onchange = upd;
+    $('list').appendChild(d);
+  });
+  upd();
+}
+const boxes = () => [...document.querySelectorAll('#list input')];
+function upd() { const n = boxes().filter(b => b.checked).length; $('count').textContent = n + ' selected'; $('del').disabled = !n; }
+$('all').onclick = () => { boxes().forEach(b => b.checked = true); upd(); };
+$('none').onclick = () => { boxes().forEach(b => b.checked = false); upd(); };
+
+$('del').onclick = async () => {
+  const ids = boxes().filter(b => b.checked).map(b => b.dataset.id);
+  const guests = events.filter(e => ids.includes(e.id)).reduce((a, e) => a + (e.attendees||[]).filter(x => !x.self).length, 0);
+  const notify = $('notify').checked;
+  const rec = events.filter(e => ids.includes(e.id) && e.recurringEventId).length;
+  if (!confirm(`Delete ${ids.length} events you organize?` + (rec ? `\n${rec} are recurring: only the selected day is removed, the series stays.` : '') + (guests ? `\n${guests} attendee slots affected.${notify ? ' They will receive cancellation emails.' : ' No emails sent.'}` : '') + '\n\nThis cannot be undone from here.')) return;
+  let done = 0, fail = 0;
+  for (let i = 0; i < ids.length; i += 5) {          // 5 at a time to stay under rate limits
+    await Promise.all(ids.slice(i, i + 5).map(async id => {
+      const r = await api(`${API}/${encodeURIComponent(id)}?sendUpdates=${notify ? 'all' : 'none'}`, { method: 'DELETE' });
+      (r.ok || r.status === 410) ? done++ : fail++;
+      setStatus(`Deleting… ${done + fail}/${ids.length}`);
+    }));
+  }
+  setStatus(`Deleted ${done}${fail ? `, ${fail} failed` : ''}.`);
+  load();
+};
+</script>
+</body>
+</html>

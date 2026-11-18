@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1a73e8">
 <link rel="manifest" href="manifest.json">
 <title>Cal Bulk Delete</title>
@@ -26,7 +26,7 @@
   .ev input { width:22px; height:22px; margin-top:2px; flex:none; }
   .ev .t { font-weight:600; }
   .ev .m { color:var(--muted); font-size:14px; }
-  .bar { position:fixed; bottom:0; left:0; right:0; padding:12px 16px; background:var(--bg); border-top:1px solid var(--line); display:flex; gap:8px; align-items:center; }
+  .bar { position:fixed; bottom:0; left:0; right:0; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); display:flex; gap:8px; align-items:center; }
   .bar span { flex:1; color:var(--muted); }
   #status { padding:8px 16px; color:var(--muted); font-size:14px; }
   label.opt { font-size:14px; color:var(--muted); display:flex; gap:6px; align-items:center; }
@@ -48,6 +48,7 @@
     <label class="opt"><input type="checkbox" id="notify" checked> Notify attendees of cancellation</label>
     <button class="secondary" id="all">Select all</button>
     <button class="secondary" id="none">Clear</button>
+    <button class="danger" id="del2" disabled>Delete selected</button>
   </div>
 </header>
 <div id="status"></div>
@@ -125,11 +126,11 @@ function render() {
   upd();
 }
 const boxes = () => [...document.querySelectorAll('#list input')];
-function upd() { const n = boxes().filter(b => b.checked).length; $('count').textContent = n + ' selected'; $('del').disabled = !n; }
+function upd() { const n = boxes().filter(b => b.checked).length; $('count').textContent = n + ' selected'; $('del').disabled = !n; $('del2').disabled = !n; $('del2').textContent = n ? `Delete selected (${n})` : 'Delete selected'; }
 $('all').onclick = () => { boxes().forEach(b => b.checked = true); upd(); };
 $('none').onclick = () => { boxes().forEach(b => b.checked = false); upd(); };
 
-$('del').onclick = async () => {
+$('del').onclick = $('del2').onclick = async () => {
   const ids = boxes().filter(b => b.checked).map(b => b.dataset.id);
   const guests = events.filter(e => ids.includes(e.id)).reduce((a, e) => a + (e.attendees||[]).filter(x => !x.self).length, 0);
   const notify = $('notify').checked;

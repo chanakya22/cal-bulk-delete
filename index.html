@@ -29,6 +29,12 @@
   .bar { position:fixed; bottom:0; left:0; right:0; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); display:flex; gap:8px; align-items:center; }
   .bar span { flex:1; color:var(--muted); }
   #status { padding:8px 16px; color:var(--muted); font-size:14px; }
+  #progress { margin-top:8px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-size:15px; }
+  #progress .nums { font-size:18px; display:flex; gap:14px; flex-wrap:wrap; font-weight:600; }
+  #progress .nums .d { color:var(--accent); } #progress .nums .f { color:var(--danger); }
+  #progress .track { height:8px; background:var(--line); border-radius:4px; margin-top:8px; overflow:hidden; }
+  #progress .fill { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .ev.failed { outline:2px solid var(--danger); outline-offset:-2px; }
   label.opt { font-size:14px; color:var(--muted); display:flex; gap:6px; align-items:center; }
 </style>
 </head>
@@ -49,6 +55,10 @@
     <button class="secondary" id="all">Select all</button>
     <button class="secondary" id="none">Clear</button>
     <button class="danger" id="del2" disabled>Delete selected</button>
+  </div>
+  <div id="progress" hidden>
+    <div class="nums"><span id="pTotal"></span><span class="d" id="pDone"></span><span id="pPend"></span><span class="f" id="pFail"></span></div>
+    <div class="track"><div class="fill" id="pFill"></div></div>
   </div>
 </header>
 <div id="status"></div>
@@ -126,7 +136,7 @@ function render() {
   upd();
 }
 const boxes = () => [...document.querySelectorAll('#list input')];
-function upd() { const n = boxes().filter(b => b.checked).length; $('count').textContent = n + ' selected'; $('del').disabled = !n; $('del2').disabled = !n; $('del2').textContent = n ? `Delete selected (${n})` : 'Delete selected'; }
+function upd() { const n = boxes().filter(b => b.checked).length; $('count').textContent = n + ' selected of ' + boxes().length; $('del').disabled = !n; $('del2').disabled = !n; $('del2').textContent = n ? `Delete selected (${n})` : 'Delete selected'; }
 $('all').onclick = () => { boxes().forEach(b => b.checked = true); upd(); };
 $('none').onclick = () => { boxes().forEach(b => b.checked = false); upd(); };
 
@@ -137,15 +147,33 @@ $('del').onclick = $('del2').onclick = async () => {
   const rec = events.filter(e => ids.includes(e.id) && e.recurringEventId).length;
   if (!confirm(`Delete ${ids.length} events you organize?` + (rec ? `\n${rec} are recurring: only the selected day is removed, the series stays.` : '') + (guests ? `\n${guests} attendee slots affected.${notify ? ' They will receive cancellation emails.' : ' No emails sent.'}` : '') + '\n\nThis cannot be undone from here.')) return;
   let done = 0, fail = 0;
-  for (let i = 0; i < ids.length; i += 5) {          // 5 at a time to stay under rate limits
+  const total = ids.length;
+  const setBusy = b => { ['del','del2','all','none','load','signin'].forEach(i => $(i).disabled = b); };
+  const show = (final) => {
+    const pend = total - done - fail;
+    $('progress').hidden = false;
+    $('pTotal').textContent = final ? `Done ${done} / ${total}` : `Deleting ${done + fail} / ${total}`;
+    $('pDone').textContent = `Deleted: ${done}`;
+    $('pPend').textContent = `Pending: ${pend}`;
+    $('pFail').textContent = fail ? `Failed: ${fail}` : '';
+    $('pFill').style.width = (100 * (done + fail) / total) + '%';
+    setStatus(final ? `Finished: ${done} deleted${fail ? `, ${fail} failed (outlined in red; still in list)` : ''}.` : `Deleting… ${done + fail} of ${total}`);
+  };
+  setBusy(true); show(false);
+  for (let i = 0; i < total; i += 5) {          // 5 at a time to stay under rate limits
     await Promise.all(ids.slice(i, i + 5).map(async id => {
-      const r = await api(`${API}/${encodeURIComponent(id)}?sendUpdates=${notify ? 'all' : 'none'}`, { method: 'DELETE' });
-      (r.ok || r.status === 410) ? done++ : fail++;
-      setStatus(`Deleting… ${done + fail}/${ids.length}`);
+      const row = document.querySelector(`#list input[data-id="${CSS.escape(id)}"]`)?.closest('.ev');
+      let ok = false;
+      try {
+        const r = await api(`${API}/${encodeURIComponent(id)}?sendUpdates=${notify ? 'all' : 'none'}`, { method: 'DELETE' });
+        ok = r.ok || r.status === 410;
+      } catch {}
+      if (ok) { done++; row?.remove(); events = events.filter(e => e.id !== id); }
+      else { fail++; row?.classList.add('failed'); }
+      show(false);
     }));
   }
-  setStatus(`Deleted ${done}${fail ? `, ${fail} failed` : ''}.`);
-  load();
+  setBusy(false); upd(); show(true);
 };
 </script>
 </body>

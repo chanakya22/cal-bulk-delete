@@ -21,5 +21,5 @@ Add that URL to the OAuth client's authorized origins.
 ## Notes
 - Scope: `calendar.events`. Token stays in memory only; client ID is saved in localStorage.
 - Recurring events are expanded (`singleEvents`), so deleting one removes only that day's occurrence; the series stays. They are tagged "repeats (this day only)".
-- Default date range is today only; widen it with the From/To pickers.
-- Test with a small date range first.
+- Shows one day at a time (defaults to today); pick another date and click Load.
+- Test on a day with few events first.
